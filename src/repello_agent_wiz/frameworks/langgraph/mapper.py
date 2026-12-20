@@ -140,7 +140,13 @@ class FunctionAnalyzer(ast.NodeVisitor):
 
             # --- Resolve the value being returned (for direct returns) ---
             if isinstance(value_node, ast.Constant) and isinstance(value_node.value, str):
-                current_potential_returns.add(value_node.value)
+                # "__end__" is the string value of langgraph.graph.END
+                current_potential_returns.add("End" if value_node.value == "__end__" else value_node.value)
+                resolution_status = "resolved_literal"
+            elif (isinstance(value_node, ast.Name) and value_node.id == "END") or (
+                isinstance(value_node, ast.Attribute) and value_node.attr == "END"
+            ):
+                current_potential_returns.add("End")
                 resolution_status = "resolved_literal"
             elif isinstance(value_node, ast.Name):
                 var_name = value_node.id
@@ -719,17 +725,27 @@ class GraphVisitor(ast.NodeVisitor):
 
 
     def process_add_sequence(self, node: ast.Call):
+        """Handle ``add_sequence([...])``.
+
+        Each item is either a ``(name, callable)`` tuple or a bare callable, in
+        which case LangGraph names the node after the callable.
+        """
         location = self._get_location_dict(node)
-        if len(node.args) == 1 and isinstance(node.args[0], ast.List):
+        if len(node.args) == 1 and isinstance(node.args[0], (ast.List, ast.Tuple)):
             seq_nodes_ast = node.args[0].elts
             last_node_name = None
             for i, item_ast in enumerate(seq_nodes_ast):
-                current_node_name = self.extract_argument_value(item_ast)
-                if isinstance(current_node_name, list) and len(current_node_name) > 0 and isinstance(current_node_name[0], str):
-                    current_node_name = current_node_name[0]
+                if isinstance(item_ast, ast.Tuple) and len(item_ast.elts) == 2:
+                    current_node_name = self.extract_argument_value(item_ast.elts[0])
+                    action_ref = self.extract_argument_value(item_ast.elts[1])
+                else:
+                    current_node_name = self.extract_argument_value(item_ast)
+                    action_ref = current_node_name
 
-                if isinstance(current_node_name, str):
-                    self._add_node_if_not_exists(current_node_name, current_node_name, {}, self._get_location_dict(item_ast))
+                if isinstance(current_node_name, str) and current_node_name != "_":
+                    func_name = action_ref if isinstance(action_ref, str) else current_node_name
+                    self._add_node_if_not_exists(current_node_name, func_name, {}, self._get_location_dict(item_ast))
+                    self.node_function_map[current_node_name] = func_name
                     if last_node_name:
                         self.edges.append({
                             "source": last_node_name,
@@ -739,8 +755,8 @@ class GraphVisitor(ast.NodeVisitor):
                         })
                     last_node_name = current_node_name
                 else:
-                     print(f"Warning: Could not determine node name for item {i} in add_sequence at {location}.")
-                     last_node_name = None
+                    print(f"Warning: Could not determine node name for item {i} in add_sequence at {location}.")
+                    last_node_name = None
         else: print(f"Warning: add_sequence call malformed at {location}.")
 
 
