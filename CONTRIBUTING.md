@@ -19,9 +19,13 @@ We welcome contributions of all types – bug reports, feature requests, documen
    ```
 4. **Install in editable mode with dev dependencies**:
    ```bash
-   pip install -e .
+   pip install -e ".[dev]"
    ```
-5. **Test your changes locally:**
+5. **Run the test suite:**
+   ```bash
+   pytest
+   ```
+6. **Test your changes locally:**
    run using `agent-wiz` command as instructed in [cli_usage](https://github.com/Repello-AI/Agent-Wiz?tab=readme-ov-file#-cli-usage])
 
 ---

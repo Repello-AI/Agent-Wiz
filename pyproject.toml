@@ -24,6 +24,9 @@ dependencies = [
     "pyyaml",
 ]
 
+[project.optional-dependencies]
+dev = ["pytest", "black"]
+
 [project.scripts]
 agent-wiz = "repello_agent_wiz.cli:main"
 
@@ -40,3 +43,6 @@ where = ["src"]
 [tool.setuptools.package-data]
 "repello_agent_wiz.analyzers" = ["*.txt"]
 "repello_agent_wiz.templates" = ["index.html", "assets/*"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
