@@ -140,7 +140,13 @@ class FunctionAnalyzer(ast.NodeVisitor):
 
             # --- Resolve the value being returned (for direct returns) ---
             if isinstance(value_node, ast.Constant) and isinstance(value_node.value, str):
-                current_potential_returns.add(value_node.value)
+                # "__end__" is the string value of langgraph.graph.END
+                current_potential_returns.add("End" if value_node.value == "__end__" else value_node.value)
+                resolution_status = "resolved_literal"
+            elif (isinstance(value_node, ast.Name) and value_node.id == "END") or (
+                isinstance(value_node, ast.Attribute) and value_node.attr == "END"
+            ):
+                current_potential_returns.add("End")
                 resolution_status = "resolved_literal"
             elif isinstance(value_node, ast.Name):
                 var_name = value_node.id
@@ -387,11 +393,9 @@ class GraphVisitor(ast.NodeVisitor):
 
             if not is_implicit and function_name:
                  func_def = self.function_defs.get(function_name)
-                 print(func_def)
                  if func_def:
                      try:
                           docstring = ast.get_docstring(func_def)
-                          print(docstring)
                           node_data["docstring"] = docstring
                           node_data["node_type"] = self._classify_node(node_name_to_add, function_name, func_def)
                      except Exception as e:
@@ -482,7 +486,6 @@ class GraphVisitor(ast.NodeVisitor):
             except Exception as e:
                  pass
 
-        print(node_name)
         return "Generic"
 
     def _resolve_fq_name(self, node: ast.AST) -> Optional[str]:
@@ -536,7 +539,6 @@ class GraphVisitor(ast.NodeVisitor):
 
         if node_name and isinstance(node_name, str):
             actual_func_name = action_ref if isinstance(action_ref, str) else node_name
-            print(action_ref)
             self._add_node_if_not_exists(node_name, actual_func_name, metadata, location)
             if actual_func_name:
                 self.node_function_map[node_name] = actual_func_name
@@ -723,17 +725,27 @@ class GraphVisitor(ast.NodeVisitor):
 
 
     def process_add_sequence(self, node: ast.Call):
+        """Handle ``add_sequence([...])``.
+
+        Each item is either a ``(name, callable)`` tuple or a bare callable, in
+        which case LangGraph names the node after the callable.
+        """
         location = self._get_location_dict(node)
-        if len(node.args) == 1 and isinstance(node.args[0], ast.List):
+        if len(node.args) == 1 and isinstance(node.args[0], (ast.List, ast.Tuple)):
             seq_nodes_ast = node.args[0].elts
             last_node_name = None
             for i, item_ast in enumerate(seq_nodes_ast):
-                current_node_name = self.extract_argument_value(item_ast)
-                if isinstance(current_node_name, list) and len(current_node_name) > 0 and isinstance(current_node_name[0], str):
-                    current_node_name = current_node_name[0]
+                if isinstance(item_ast, ast.Tuple) and len(item_ast.elts) == 2:
+                    current_node_name = self.extract_argument_value(item_ast.elts[0])
+                    action_ref = self.extract_argument_value(item_ast.elts[1])
+                else:
+                    current_node_name = self.extract_argument_value(item_ast)
+                    action_ref = current_node_name
 
-                if isinstance(current_node_name, str):
-                    self._add_node_if_not_exists(current_node_name, current_node_name, {}, self._get_location_dict(item_ast))
+                if isinstance(current_node_name, str) and current_node_name != "_":
+                    func_name = action_ref if isinstance(action_ref, str) else current_node_name
+                    self._add_node_if_not_exists(current_node_name, func_name, {}, self._get_location_dict(item_ast))
+                    self.node_function_map[current_node_name] = func_name
                     if last_node_name:
                         self.edges.append({
                             "source": last_node_name,
@@ -743,8 +755,8 @@ class GraphVisitor(ast.NodeVisitor):
                         })
                     last_node_name = current_node_name
                 else:
-                     print(f"Warning: Could not determine node name for item {i} in add_sequence at {location}.")
-                     last_node_name = None
+                    print(f"Warning: Could not determine node name for item {i} in add_sequence at {location}.")
+                    last_node_name = None
         else: print(f"Warning: add_sequence call malformed at {location}.")
 
 
@@ -939,6 +951,27 @@ class GraphVisitor(ast.NodeVisitor):
                     print(f"  Warning: Function '{function_name}' mapped to node '{node_name}' not found in definitions.")
 
 
+def _dedupe_edges(edges: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
+    """Drop edges that repeat the same source, target and condition.
+
+    The same edge is often declared more than once (e.g. several graph builders
+    in one project sharing START/END wiring), which only adds noise downstream.
+    The first occurrence is kept, so output order stays deterministic.
+    """
+    seen: Set[Tuple[Any, Any, str]] = set()
+    unique: List[Dict[str, Any]] = []
+    for edge in edges:
+        key = (
+            edge.get("source"),
+            edge.get("target"),
+            json.dumps(edge.get("condition"), sort_keys=True, default=str),
+        )
+        if key not in seen:
+            seen.add(key)
+            unique.append(edge)
+    return unique
+
+
 def extract_langgraph_graph(directory_path: str, output_filename: str):
     visitor = GraphVisitor()
     print(f"Starting graph extraction in directory: {directory_path}")
@@ -982,6 +1015,7 @@ def extract_langgraph_graph(directory_path: str, output_filename: str):
         sys.exit(1)
 
 
+    visitor.edges = _dedupe_edges(visitor.edges)
     graph_data = {"nodes": visitor.nodes, "edges": visitor.edges}
 
     if graph_data:
@@ -996,7 +1030,7 @@ def extract_langgraph_graph(directory_path: str, output_filename: str):
     try:
         output_path.parent.mkdir(parents=True, exist_ok=True)
 
-        graph_data["nodes"].sort(key=lambda x: x.get("id", ""))
+        graph_data["nodes"].sort(key=lambda x: x.get("name", ""))
         graph_data["edges"].sort(key=lambda x: (x.get("source", ""), x.get("target", "")))
 
         with open(output_path, "w", encoding='utf-8') as outfile:
