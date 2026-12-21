@@ -22,6 +22,11 @@ def main():
     # --- Analyze command ---
     analyze_parser = subparsers.add_parser("analyze", help="Run threat modeling analysis on extracted graph")
     analyze_parser.add_argument("--input", "-i", required=True, help="Path to JSON graph file")
+    analyze_parser.add_argument(
+        "--owasp",
+        action="store_true",
+        help="Append OWASP Top 10 for LLM Applications mapping to the report",
+    )
 
     # --- Visualize command ---
     visualize_parser = subparsers.add_parser("visualize", help="Generate HTML visualization from graph JSON")
@@ -71,7 +76,7 @@ def main():
                     print(f"Unknown framework: {args.framework}")
     
         case "analyze":
-            generate_maestro_analysis_report(args.input)
+            generate_maestro_analysis_report(args.input, include_owasp=args.owasp)
         
         case "visualize":
             generate_visualization(args.input, open_browser=args.open)

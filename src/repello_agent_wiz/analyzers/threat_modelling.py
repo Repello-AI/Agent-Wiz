@@ -1,13 +1,15 @@
 import json
 
-from openai import OpenAI
 import importlib.resources as pkg_resources
 
 from repello_agent_wiz import analyzers
-from repello_agent_wiz.config import OPENAI_API_KEY
+from repello_agent_wiz.analyzers.owasp_llm import append_owasp_mapping
 
 
-def generate_maestro_analysis_report(json_path: str):
+def generate_maestro_analysis_report(json_path: str, include_owasp: bool = False):
+    from openai import OpenAI
+    from repello_agent_wiz.config import OPENAI_API_KEY
+
     # Load embedded files
     with pkg_resources.files(analyzers).joinpath("maestro.txt").open("r") as f:
         maestro = f.read()
@@ -39,7 +41,10 @@ def generate_maestro_analysis_report(json_path: str):
     report = response.choices[0].message.content.strip()
     if report.startswith("```") and report.endswith("```"):
         report = "\n".join(report.splitlines()[1:-1]).strip()
-    
+
+    if include_owasp:
+        report = append_owasp_mapping(report)
+
     output_path = f"{framework}_report.md"
 
     with open(output_path, "w") as f:
